@@ -83,6 +83,9 @@ class WalletRefundControllerTest {
     private LedgerEntryRepository ledgerEntryRepository;
 
     @MockBean
+    private LedgerDayCheckpointRepository ledgerDayCheckpointRepository;
+
+    @MockBean
     private IdempotencyRecordRepository idempotencyRecordRepository;
 
     private Map<String, Business> businesses;

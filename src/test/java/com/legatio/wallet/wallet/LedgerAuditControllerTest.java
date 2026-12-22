@@ -85,17 +85,21 @@ class LedgerAuditControllerTest {
     private LedgerEntryRepository ledgerEntryRepository;
 
     @MockBean
+    private LedgerDayCheckpointRepository ledgerDayCheckpointRepository;
+
+    @MockBean
     private IdempotencyRecordRepository idempotencyRecordRepository;
 
     private Map<String, Business> businesses;
     private Map<String, List<LedgerEntry>> entriesByBusiness;
+    private Map<String, LedgerDayCheckpoint> checkpointsByBusinessAndDay;
     private Map<String, IdempotencyRecord> recordsByBusinessAndKey;
     private String tokenA;
     private String tokenB;
 
     @BeforeEach
     void setUp() {
-        reset(businessRepository, ledgerEntryRepository, idempotencyRecordRepository);
+        reset(businessRepository, ledgerEntryRepository, ledgerDayCheckpointRepository, idempotencyRecordRepository);
         Instant now = Instant.parse("2026-12-20T12:00:00.000Z");
         businesses = new ConcurrentHashMap<>(Map.of(
                 "biz_a", new Business("biz_a", "Biz A", now),
@@ -104,6 +108,7 @@ class LedgerAuditControllerTest {
         entriesByBusiness = new ConcurrentHashMap<>();
         entriesByBusiness.put("biz_a", new CopyOnWriteArrayList<>());
         entriesByBusiness.put("biz_b", new CopyOnWriteArrayList<>());
+        checkpointsByBusinessAndDay = new ConcurrentHashMap<>();
         recordsByBusinessAndKey = new ConcurrentHashMap<>();
 
         tokenA = jwtService.generateToken("usr_a", "biz_a", "a@example.com");
@@ -136,6 +141,14 @@ class LedgerAuditControllerTest {
             LedgerEntry entry = inv.getArgument(0);
             entriesByBusiness.computeIfAbsent(entry.getBusinessId(), k -> new CopyOnWriteArrayList<>()).add(entry);
             return entry;
+        });
+        when(ledgerDayCheckpointRepository.findByBusinessIdAndDay(anyString(), anyString()))
+                .thenAnswer(inv -> Optional.ofNullable(checkpointsByBusinessAndDay.get(
+                        inv.getArgument(0, String.class) + "|" + inv.getArgument(1, String.class))));
+        when(ledgerDayCheckpointRepository.saveAndFlush(any(LedgerDayCheckpoint.class))).thenAnswer(inv -> {
+            LedgerDayCheckpoint cp = inv.getArgument(0);
+            checkpointsByBusinessAndDay.put(cp.getBusinessId() + "|" + cp.getDay(), cp);
+            return cp;
         });
         when(idempotencyRecordRepository.findByBusinessIdAndIdempotencyKey(anyString(), anyString()))
                 .thenAnswer(inv -> Optional.ofNullable(recordsByBusinessAndKey.get(
@@ -279,5 +292,61 @@ class LedgerAuditControllerTest {
                 .andExpect(jsonPath("$.firstBadEntryId").value("ent_1"));
 
         assertThat(entriesByBusiness.get("biz_a")).hasSize(1);
+    }
+
+    @Test
+    void verifyDetectsFinalEntryDeletionAllEntriesDeletedMissingCheckpointAndAlteredCheckpoint() throws Exception {
+        Business bizA = businesses.get("biz_a");
+        String day = "2026-12-21";
+        String genesis = digestService.genesisDigest("biz_a", day);
+        Instant t1 = Instant.parse("2026-12-20T18:45:00.000Z");
+        Instant t2 = Instant.parse("2026-12-20T18:46:00.000Z");
+        String d1 = digestService.entryDigest(genesis, "ent_1", LedgerEntryType.TOPUP, 1000, t1, "biz_a");
+        String d2 = digestService.entryDigest(d1, "ent_2", LedgerEntryType.SPEND, 500, t2, "biz_a");
+        LedgerEntry e1 = new LedgerEntry("ent_1", bizA, LedgerEntryType.TOPUP, 1000, null, null, t1, day, 1, genesis, d1);
+        LedgerEntry e2 = new LedgerEntry("ent_2", bizA, LedgerEntryType.SPEND, 500, null, null, t2, day, 2, d1, d2);
+
+        // 1. Final entry deleted while checkpoint expects 2 entries (last=ent_2)
+        entriesByBusiness.get("biz_a").add(e1);
+        checkpointsByBusinessAndDay.put("biz_a|" + day, new LedgerDayCheckpoint("biz_a", day, 2, "ent_2", d2, t2));
+        mockMvc.perform(get("/api/ledger/verify").param("day", day).header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.count").value(1))
+                .andExpect(jsonPath("$.firstBadEntryId").value("ent_2"));
+
+        // 2. All entries deleted while checkpoint remains
+        entriesByBusiness.get("biz_a").clear();
+        mockMvc.perform(get("/api/ledger/verify").param("day", day).header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.count").value(0))
+                .andExpect(jsonPath("$.lastDigest").value(genesis))
+                .andExpect(jsonPath("$.firstBadEntryId").value("ent_2"));
+
+        // 3. Checkpoint row deleted while entries exist
+        entriesByBusiness.get("biz_a").addAll(List.of(e1, e2));
+        checkpointsByBusinessAndDay.clear();
+        mockMvc.perform(get("/api/ledger/verify").param("day", day).header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.count").value(2))
+                .andExpect(jsonPath("$.firstBadEntryId").value("ent_2"));
+
+        // 4. Checkpoint lastDigest altered
+        checkpointsByBusinessAndDay.put("biz_a|" + day, new LedgerDayCheckpoint("biz_a", day, 2, "ent_2", "f".repeat(64), t2));
+        mockMvc.perform(get("/api/ledger/verify").param("day", day).header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.firstBadEntryId").value("ent_2"));
+
+        // 5. Valid checkpoint passes
+        checkpointsByBusinessAndDay.put("biz_a|" + day, new LedgerDayCheckpoint("biz_a", day, 2, "ent_2", d2, t2));
+        mockMvc.perform(get("/api/ledger/verify").param("day", day).header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true))
+                .andExpect(jsonPath("$.count").value(2))
+                .andExpect(jsonPath("$.lastDigest").value(d2))
+                .andExpect(jsonPath("$.firstBadEntryId").isEmpty());
     }
 }

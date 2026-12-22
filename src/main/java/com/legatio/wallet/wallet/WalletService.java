@@ -25,6 +25,7 @@ public class WalletService {
 
     private final BusinessRepository businessRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final LedgerDayCheckpointRepository checkpointRepository;
     private final IdempotencyService idempotencyService;
     private final RequestFingerprintService requestFingerprintService;
     private final LedgerTimeService ledgerTimeService;
@@ -33,6 +34,7 @@ public class WalletService {
     public WalletService(
             BusinessRepository businessRepository,
             LedgerEntryRepository ledgerEntryRepository,
+            LedgerDayCheckpointRepository checkpointRepository,
             IdempotencyService idempotencyService,
             RequestFingerprintService requestFingerprintService,
             LedgerTimeService ledgerTimeService,
@@ -40,6 +42,7 @@ public class WalletService {
     ) {
         this.businessRepository = businessRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
+        this.checkpointRepository = checkpointRepository;
         this.idempotencyService = idempotencyService;
         this.requestFingerprintService = requestFingerprintService;
         this.ledgerTimeService = ledgerTimeService;
@@ -245,6 +248,22 @@ public class WalletService {
                 digest
         );
         LedgerEntry saved = ledgerEntryRepository.saveAndFlush(entry);
+        LedgerDayCheckpoint checkpoint = checkpointRepository
+                .findByBusinessIdAndDay(businessId, day)
+                .orElse(null);
+        if (checkpoint == null) {
+            checkpoint = new LedgerDayCheckpoint(
+                    businessId,
+                    day,
+                    nextSeq,
+                    saved.getId(),
+                    digest,
+                    createdAt
+            );
+        } else {
+            checkpoint.advanceTo(nextSeq, saved.getId(), digest, createdAt);
+        }
+        checkpointRepository.saveAndFlush(checkpoint);
         return EntryResponse.from(saved);
     }
 }

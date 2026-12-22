@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class LedgerAuditService {
@@ -14,15 +15,18 @@ public class LedgerAuditService {
     private static final int MAX_ENTRY_ID_LENGTH = 64;
 
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final LedgerDayCheckpointRepository checkpointRepository;
     private final LedgerTimeService ledgerTimeService;
     private final LedgerDigestService ledgerDigestService;
 
     public LedgerAuditService(
             LedgerEntryRepository ledgerEntryRepository,
+            LedgerDayCheckpointRepository checkpointRepository,
             LedgerTimeService ledgerTimeService,
             LedgerDigestService ledgerDigestService
     ) {
         this.ledgerEntryRepository = ledgerEntryRepository;
+        this.checkpointRepository = checkpointRepository;
         this.ledgerTimeService = ledgerTimeService;
         this.ledgerDigestService = ledgerDigestService;
     }
@@ -54,12 +58,18 @@ public class LedgerAuditService {
         String genesis = ledgerDigestService.genesisDigest(businessId, day);
         List<LedgerEntry> entries = ledgerEntryRepository
                 .findAllByBusinessIdAndDayOrderBySeqAsc(businessId, day);
+        Optional<LedgerDayCheckpoint> checkpointOpt = checkpointRepository
+                .findByBusinessIdAndDay(businessId, day);
 
         if (entries.isEmpty()) {
+            if (checkpointOpt.isPresent()) {
+                return new LedgerVerifyResponse(day, false, 0, genesis, checkpointOpt.get().getLastEntryId());
+            }
             return new LedgerVerifyResponse(day, true, 0, genesis, null);
         }
 
-        String reportedLastDigest = entries.getLast().getDigest();
+        LedgerEntry actualLast = entries.getLast();
+        String reportedLastDigest = actualLast.getDigest();
         String expectedPrevious = genesis;
         int expectedSeq = 1;
 
@@ -69,6 +79,18 @@ public class LedgerAuditService {
             }
             expectedPrevious = entry.getDigest();
             expectedSeq++;
+        }
+
+        if (checkpointOpt.isEmpty()) {
+            return new LedgerVerifyResponse(day, false, entries.size(), reportedLastDigest, actualLast.getId());
+        }
+        LedgerDayCheckpoint checkpoint = checkpointOpt.get();
+        if (checkpoint.getEntryCount() != entries.size()) {
+            return new LedgerVerifyResponse(day, false, entries.size(), reportedLastDigest, checkpoint.getLastEntryId());
+        }
+        if (!checkpoint.getLastEntryId().equals(actualLast.getId())
+                || !checkpoint.getLastDigest().equals(actualLast.getDigest())) {
+            return new LedgerVerifyResponse(day, false, entries.size(), reportedLastDigest, actualLast.getId());
         }
 
         return new LedgerVerifyResponse(day, true, entries.size(), reportedLastDigest, null);

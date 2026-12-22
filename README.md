@@ -2,12 +2,16 @@
 
 Multi-tenant prepaid team wallet with an append-only, SHA-256 hash-chained ledger.
 
-- **Backend:** Java 21, Spring Boot 3.3.4, Maven, PostgreSQL 16, Spring Data JPA, Flyway (`V1`–`V8`), Spring Validation, Spring Security (stateless HS256 JWT).
+- **Backend:** Java 21, Spring Boot 3.3.4, Maven, PostgreSQL 16.4 (local isolated integration tests) / PostgreSQL 18.7 (Neon staging), Spring Data JPA, Flyway (`V1`–`V9`), Spring Validation, Spring Security (stateless HS256 JWT).
 - **Frontend:** React 18, Vite 6, TypeScript, React Router v7 (Declarative Mode), Tailwind CSS, Axios, React Hook Form, Zod v4, `@hookform/resolvers` v7, Vitest v5 + React Testing Library.
 
 ## Deployed URLs
 
-Not yet deployed. Public HTTPS URLs for the API and web app will be added here after deployment.
+- **Backend API (Render):** https://legatio-team-wallet-api.onrender.com
+- **Frontend (Vercel):** https://team-wallet-delta.vercel.app
+- **Health check:** https://legatio-team-wallet-api.onrender.com/health
+
+*(Note: Live deployment currently runs the commit prior to `V9` and `-XX:TieredStopAtLevel=1` until redeployed. Automated Chrome browser UI tests have not been executed locally because Chrome remote debugging was unavailable; frontend tests use Vitest + React Testing Library with mocked API calls.)*
 
 ## Repository Architecture
 
@@ -24,8 +28,8 @@ Not yet deployed. Public HTTPS URLs for the API and web app will be added here a
 │   ├── security/                         # SecurityConfig, JWT filter/service, CurrentTenant
 │   ├── user/                             # User entity & service
 │   └── wallet/                           # Wallet, ledger entries, refunds, IST time, SHA-256 chain
-├── src/main/resources/db/migration/      # Flyway migrations V1__init.sql .. V8__*.sql
-├── src/test/java/com/legatio/wallet/     # 10 unit/WebMvcTest classes (76 tests)
+├── src/main/resources/db/migration/      # Flyway migrations V1__init.sql .. V9__*.sql
+├── src/test/java/com/legatio/wallet/     # 11 unit/WebMvcTest classes (81 tests)
 └── frontend/                             # Standalone React + Vite SPA
     ├── src/api/                          # auth.ts, wallet.ts, ledger.ts
     ├── src/components/                   # AppLayout, ProtectedRoute, ConfirmModal, ErrorAlert, etc.
@@ -46,6 +50,7 @@ Not yet deployed. Public HTTPS URLs for the API and web app will be added here a
 - `V6__harden_refund_integrity.sql`: composite uniqueness `(business_id, id)`, composite FK `(business_id, refund_of)`, and `trg_enforce_refund_target_is_spend`.
 - `V7__add_audit_chain_to_ledger_entries.sql`: IST `day`, daily `seq`, `previous_digest`, `digest`, deterministic backfill, and uniqueness/format constraints.
 - `V8__harden_referenced_spend_integrity.sql`: locks refund targets `FOR SHARE` and adds `trg_prevent_referenced_spend_type_change` so referenced `SPEND` rows cannot be reclassified via direct SQL.
+- `V9__add_ledger_day_checkpoints.sql`: adds `ledger_day_checkpoints` (`business_id`, `day`, `entry_count`, `last_entry_id`, `last_digest`, `updated_at`) with backfill so `/api/ledger/verify` detects final-entry deletion and truncated days.
 
 ## API Endpoints
 
@@ -110,7 +115,7 @@ SHA-256 over UTF-8, lowercase 64-char hex, `\n` delimiter:
 | `memo` | **No** | **No** | Excluded per assessment §4 formula |
 | `refundOf` | **No** | **No** | Excluded per assessment §4 formula (structurally constrained by `V5`/`V6`/`V8`) |
 
-**Known verification blind spot:** Deleting the **final** entry (or truncating a trailing suffix) of a day, or rewriting an entire day's chain by a malicious DBA with DB write access, cannot be detected without an external checkpoint holding the prior `(count, lastDigest)`.
+**Known verification blind spot:** Because `ledger_day_checkpoints` lives in the same PostgreSQL database as `ledger_entries`, deleting the final entry (or altering only the checkpoint or only the ledger) is detected, **but** a malicious DBA or attacker with full DB write access who modifies **both** tables together (or rewrites an entire day's chain and updates its checkpoint) cannot be detected without an external immutable checkpoint outside PostgreSQL.
 
 ## Environment Variables
 
