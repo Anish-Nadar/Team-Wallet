@@ -116,7 +116,7 @@ SHA-256 over UTF-8, lowercase 64-char hex, `\n` delimiter:
 
 ### Backend (`.env.example`)
 - Required: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (at least 32 UTF-8 bytes).
-- Optional: `JWT_EXPIRATION_SECONDS` (`86400`), `JWT_ISSUER` (`legatio-team-wallet`), `DB_POOL_MAX_SIZE` (`10`), `DB_POOL_MIN_IDLE` (`2`), `SERVER_PORT` (`8080`), `LOG_LEVEL_ROOT` (`INFO`), `LOG_LEVEL_APP` (`INFO`).
+- Optional: `JWT_EXPIRATION_SECONDS` (`86400`), `JWT_ISSUER` (`legatio-team-wallet`), `CORS_ALLOWED_ORIGINS` (empty by default; comma-separated explicit frontend origins without wildcards, e.g. `https://wallet.example.com`), `DB_POOL_MAX_SIZE` (`10`), `DB_POOL_MIN_IDLE` (`2`), `SERVER_PORT` (`8080`), `LOG_LEVEL_ROOT` (`INFO`), `LOG_LEVEL_APP` (`INFO`).
 
 ### Frontend (`frontend/.env.example`)
 - `VITE_API_BASE_URL` (leave empty in local dev to use Vite's same-origin proxy; set to the deployed API base URL in cross-origin production builds).
