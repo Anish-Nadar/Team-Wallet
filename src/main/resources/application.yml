@@ -13,8 +13,11 @@ spring:
     driver-class-name: org.postgresql.Driver
     hikari:
       pool-name: legatio-wallet-pool
-      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
-      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      minimum-idle: ${DB_POOL_MIN_IDLE:0}
+      idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:120000}
+      max-lifetime: ${DB_POOL_MAX_LIFETIME_MS:300000}
+      keepalive-time: ${DB_POOL_KEEPALIVE_MS:60000}
       connection-timeout: 30000
 
   jpa:
@@ -28,6 +31,9 @@ spring:
 
   flyway:
     enabled: true
+    url: ${DB_MIGRATION_URL:${DB_URL}}
+    user: ${DB_MIGRATION_USERNAME:${DB_USERNAME}}
+    password: ${DB_MIGRATION_PASSWORD:${DB_PASSWORD}}
     locations: classpath:db/migration
     baseline-on-migrate: false
     validate-on-migrate: true
@@ -48,7 +54,7 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 
 server:
-  port: ${SERVER_PORT:8080}
+  port: ${PORT:${SERVER_PORT:8080}}
   shutdown: graceful
   error:
     include-message: never

@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+.neon
+node_modules
+frontend
+target
+*.md
+*.log
+*.tmp
+render.yaml
+neon.ts
+package.json
+package-lock.json
+pgdata*
