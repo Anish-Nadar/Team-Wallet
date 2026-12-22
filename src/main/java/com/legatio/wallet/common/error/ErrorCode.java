@@ -1,0 +1,13 @@
+package com.legatio.wallet.common.error;
+
+public enum ErrorCode {
+    VALIDATION,
+    UNAUTHENTICATED,
+    INVALID_CREDENTIALS,
+    NOT_FOUND,
+    EMAIL_TAKEN,
+    INSUFFICIENT_FUNDS,
+    REFUND_EXCEEDS_SPEND,
+    IDEMPOTENCY_MISMATCH,
+    INTERNAL_ERROR
+}
